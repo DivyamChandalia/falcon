@@ -141,7 +141,9 @@ for measured workload utilization.
 
 Press `m` to switch GPU, memory, and CPU charts; `v` switches GPU count and VRAM;
 `l` toggles history's log scale. In the allocation table, use `s` to sort and `f`
-to filter by resource requests or namespace.
+to filter by resource requests or namespace. Press `p` to swap the table for the
+pending queue: Jobs waiting for each GPU type in estimated order, with yours
+marked `▸`. Press `c` to give namespaces a new random set of colours.
 
 See [TUI controls](docs/tui.md) for layouts and shortcuts, and
 [resource semantics](docs/resource-semantics.md) for how values are calculated.
@@ -155,9 +157,12 @@ OpenCode. Run setup and accept the agent integration prompts:
 falcon setup
 ```
 
-Agents can plan resource requests, submit Jobs, inspect logs and metrics, and
-wait for meaningful events without repeatedly polling. Failed Jobs can be
-restarted with archived logs and a short issue/fix summary for Dashboard review.
+Agents can plan resource requests, compare free GPUs across all types, submit
+Jobs (optionally to a specific node), inspect logs and metrics, and wait for
+meaningful events without repeatedly polling. Running, queued, or failed Jobs
+can be restarted with archived logs and a short issue/fix summary for Dashboard
+review. Agents can also cancel several Jobs at once by name or pattern, and
+expose a Job through an internal ClusterIP Service.
 The MCP client starts the local server using your existing Kubernetes access and
 configured namespace.
 
@@ -268,5 +273,8 @@ uv tool uninstall falcon-k8s
   explicit read-only data mounts.
 - [ ] **Shared vLLM:** discover and use shared model servers across users and
   agent Jobs.
+- [ ] **Cluster-wide utilization:** measured GPU, CPU, and memory usage from DCGM
+  and node-exporter in Dashboard, `plan_job`, and `job_metrics`. Blocked on
+  cluster-wide pod metrics access; see [TODO.md](TODO.md).
 
 Falcon is licensed under Apache-2.0. See [NOTICE](NOTICE) for attribution.
