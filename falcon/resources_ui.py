@@ -2213,11 +2213,25 @@ class FalconResourcesApp(App[None]):
         width = max(30, self.size.width - 2)
         clock = self.clock(self.snapshot)
         glyph = "◴◷◶◵"[self._spinner]
-        status = (
-            f"[bold {RED}]STALE[/]"
-            if self.snapshot.stale
-            else f"[{CYAN}]{glyph}[/]"
-        )
+        status = f"[{CYAN}]{glyph}[/]"
+        if self.snapshot.stale:
+            status = f"[bold {RED}]STALE[/]"
+            if (self.snapshot.error or "").startswith("resource service"):
+                # Make an unreachable or stalled shared service impossible to
+                # mistake for current data, and tell users what to do.
+                for text in (
+                    f"⚠ RESOURCE SERVICE DOWN: data from {clock}, please report it",
+                    "⚠ RESOURCE SERVICE DOWN, please report it",
+                    "⚠ SERVICE DOWN",
+                ):
+                    if len("Falcon Resources") + len(text) + 2 <= width:
+                        break
+                left = f"[bold {CYAN}]Falcon Resources[/]"
+                gap = max(1, width - len("Falcon Resources") - len(text))
+                self.query_one("#resources-header", Static).update(
+                    left + " " * gap + f"[bold {RED}]{text}[/]"
+                )
+                return
         left = f"[bold {CYAN}]Falcon Resources[/]"
         right = f"[{GRAY}]{clock}[/]  {status}"
         gap = max(1, width - len("Falcon Resources") - len(clock) - 4)

@@ -50,8 +50,9 @@ curl --fail http://node1.yoda.hyperverge.org:30081/v1/snapshot
 curl -N http://node1.yoda.hyperverge.org:30081/v1/stream
 ```
 
-The stream sends one initial snapshot and then remains completely silent until
-resource state changes. `systemctl status falcon-resource-service` should show
+The stream sends one initial snapshot, then a new event only when resource
+state changes. While idle it sends a `: keepalive` comment every 15 seconds so
+the server notices disconnected clients; SSE clients ignore comments. `systemctl status falcon-resource-service` should show
 one service, and `/healthz` exposes the revision, subscriber count, history
 size, freshness, and upstream-request count. With several clients connected,
 the upstream count must still increase only once per five-second interval.
@@ -60,6 +61,18 @@ Snapshots also carry `queue`: unbound pending Pods in creation order, each with
 its awaited GPU model. The field is additive within schema v1, so older clients
 ignore it. Clients talking to a service that predates it show the Resources
 pending queue as unavailable until the service is redeployed.
+
+## Troubleshooting a hang
+
+If `/healthz` stops answering, dump every thread's stack before restarting:
+
+```console
+kill -USR1 "$(pgrep -f falcon-resource-server)"
+```
+
+The stacks go to the service's stderr (`journalctl -u falcon-resource-service`
+under systemd). Ctrl+C and SIGTERM shut the server down without waiting for open
+streams.
 
 ## Upgrading
 

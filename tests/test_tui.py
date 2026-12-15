@@ -1562,6 +1562,23 @@ class ResourceInteractionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(model_style.bold)
                 self.assertEqual(model_style.foreground.hex6, YELLOW)
 
+    async def test_resource_header_flags_a_down_resource_service(self) -> None:
+        app = FalconResourcesApp(
+            DemoCollector("mixed"),
+            refresh_seconds=999,
+            clock=lambda snapshot: "03:25:00",
+        )
+        async with app.run_test(size=(120, 22)) as pilot:
+            await pilot.pause(0.5)
+            app.snapshot = app.snapshot.mark_stale(
+                "resource service http://svc is not responding (ReadTimeout)"
+            )
+            app._render_header()
+            header = app.query_one("#resources-header").render().plain
+            self.assertIn("RESOURCE SERVICE DOWN", header)
+            self.assertIn("03:25:00", header)
+            self.assertIn("please report it", header)
+
     async def test_resources_gpu_summary_uses_shared_model_order(self) -> None:
         app = FalconResourcesApp(DemoCollector("mixed"), refresh_seconds=999)
         async with app.run_test(size=(160, 32)) as pilot:

@@ -17,6 +17,7 @@ from falcon.config import DEFAULT_CONFIG, validate_config
 from falcon.demo import demo_cluster_snapshot
 from falcon.resource_service import (
     ResourceHTTPServer,
+    ResourcePoller,
     ResourceServiceClient,
     ResourceServiceError,
     ResourceState,
@@ -257,6 +258,83 @@ class ResourceHTTPTests(unittest.TestCase):
         self.assertTrue(done.wait(2))
         self.assertEqual(received[1], "event: snapshot")
         connection.close()
+
+    def test_idle_stream_sends_heartbeat_comments(self) -> None:
+        with patch(
+            "falcon.resource_service._ResourceHandler.heartbeat_seconds", 0.05
+        ):
+            connection = http.client.HTTPConnection(self.host, self.port, timeout=2)
+            connection.request("GET", "/v1/stream")
+            response = connection.getresponse()
+            for _ in range(4):
+                response.readline()
+            self.assertTrue(response.readline().startswith(b": keepalive "))
+            self.assertEqual(response.readline(), b"\n")
+            connection.close()
+
+    def test_server_close_does_not_wait_for_open_streams(self) -> None:
+        connection = http.client.HTTPConnection(self.host, self.port, timeout=2)
+        connection.request("GET", "/v1/stream")
+        connection.getresponse().readline()
+        closer = threading.Thread(
+            target=lambda: (self.server.shutdown(), self.server.server_close()),
+            daemon=True,
+        )
+        closer.start()
+        closer.join(timeout=2)
+        self.assertFalse(closer.is_alive())
+        connection.close()
+
+
+class ResourceStreamHeartbeatTests(unittest.TestCase):
+    def collector(self):
+        from falcon.resource_service import ResourceServiceCollector
+
+        with patch.object(ResourceServiceCollector, "_stream"):
+            collector = ResourceServiceCollector("http://service", cache_path=Path("/nonexistent"))
+        collector._served = demo_cluster_snapshot("mixed")
+        collector._set(collector._served)
+        return collector
+
+    def test_stalled_collector_marks_data_stale_and_recovers(self) -> None:
+        import time
+
+        collector = self.collector()
+        collector._heartbeat(f": keepalive {time.time() - 600:.3f}")
+        stale = collector.last_snapshot
+        self.assertTrue(stale.stale)
+        self.assertIn("has not refreshed cluster data", stale.error)
+        self.assertTrue(stale.error.startswith("resource service"))
+        collector._heartbeat(f": keepalive {time.time():.3f}")
+        self.assertIs(collector.last_snapshot, collector._served)
+
+    def test_bare_keepalive_from_older_servers_is_ignored(self) -> None:
+        collector = self.collector()
+        collector._heartbeat(": keepalive")
+        self.assertIs(collector.last_snapshot, collector._served)
+
+
+class ResourcePollerTests(unittest.TestCase):
+    def test_poller_survives_a_failed_publish(self) -> None:
+        state = Mock()
+        state.snapshot = None
+        state.upstream_requests = 0
+        snapshot = demo_cluster_snapshot("mixed")
+        poller = ResourcePoller(state, "http://upstream", interval=0.01)
+        calls = []
+
+        def publish(value):
+            calls.append(value)
+            if len(calls) == 1:
+                raise OSError("disk full")
+            poller.stop()
+
+        state.publish.side_effect = publish
+        with patch(
+            "falcon.resource_service.fetch_cluster_snapshot", return_value=snapshot
+        ), patch("sys.stderr"):
+            poller.run()
+        self.assertEqual(len(calls), 2)
 
 
 if __name__ == "__main__":

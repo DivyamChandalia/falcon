@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import faulthandler
 import fcntl
 import hashlib
 import json
@@ -47,6 +48,16 @@ SCHEMA = "falcon/resource-service/v1"
 DEFAULT_URL = "http://node1.yoda.hyperverge.org:30081"
 DEFAULT_STATE_DIR = Path("/var/lib/falcon-resource-service")
 DEFAULT_INTERVAL = 5.0
+# Idle SSE streams send a comment this often so dead clients are detected and
+# their handler threads exit instead of waiting forever for the next change.
+STREAM_HEARTBEAT_SECONDS = 15.0
+# Socket timeout for request handlers, so a stuck client cannot pin a thread.
+HANDLER_TIMEOUT_SECONDS = 30.0
+# Clients treat a stream with no bytes (events or heartbeats) for this long as a
+# hung service, and heartbeats reporting no upstream success for STALE_AFTER as
+# a stalled collector.
+STREAM_READ_TIMEOUT_SECONDS = 3 * STREAM_HEARTBEAT_SECONDS
+STREAM_STALE_AFTER_SECONDS = 60.0
 HISTORY_HOURS = 24.0
 HISTORY_LIMIT = 20_000
 
@@ -495,7 +506,11 @@ class ResourcePoller(threading.Thread):
                 self.state.last_upstream_error = None
             finally:
                 self.state.upstream_in_flight = False
-            self.state.publish(snapshot)
+            try:
+                self.state.publish(snapshot)
+            except Exception as exc:  # never let one bad publish stop polling
+                self.state.last_upstream_error = f"publish failed: {type(exc).__name__}: {exc}"
+                sys.stderr.write(f"resource-service: {self.state.last_upstream_error}\n")
             self.stop_event.wait(max(0.0, self.interval - (time.monotonic() - started)))
 
     def stop(self) -> None:
@@ -505,6 +520,8 @@ class ResourcePoller(threading.Thread):
 class _ResourceHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "falcon-resource-service/1"
+    timeout = HANDLER_TIMEOUT_SECONDS
+    heartbeat_seconds = STREAM_HEARTBEAT_SECONDS
 
     @property
     def state(self) -> ResourceState:
@@ -605,7 +622,19 @@ class _ResourceHandler(BaseHTTPRequestHandler):
                 data = json.dumps(envelope(snapshot, revision), sort_keys=True, separators=(",", ":"))
                 self.wfile.write(f"id: {revision}\nevent: snapshot\ndata: {data}\n\n".encode())
                 self.wfile.flush()
-                current = subscriber.get()
+                while True:
+                    try:
+                        current = subscriber.get(timeout=self.heartbeat_seconds)
+                        break
+                    except queue.Empty:
+                        # SSE comment: clients ignore it, but a dead peer makes
+                        # the write fail so this thread can exit.
+                        # Carries the last upstream success time so clients
+                        # can tell a stalled collector from a quiet cluster.
+                        self.wfile.write(
+                            f": keepalive {self.state.last_success_at:.3f}\n\n".encode()
+                        )
+                        self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
@@ -633,6 +662,9 @@ class _ResourceHandler(BaseHTTPRequestHandler):
 
 class ResourceHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
+    # Do not join handler threads on close: a stuck stream must never block
+    # Ctrl+C / SIGTERM shutdown.
+    block_on_close = False
     allow_reuse_address = False
 
     def __init__(self, address: tuple[str, int], state: ResourceState, *, inherited_socket: Optional[socket.socket] = None):
@@ -680,6 +712,8 @@ def serve(*, host: str = "192.168.1.117", port: int = 30081,
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGTERM, shutdown)
+    # `kill -USR1 <pid>` dumps every thread's stack to stderr without sudo.
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
     signal.signal(signal.SIGINT, shutdown)
     poller.start()
     try:
@@ -777,6 +811,7 @@ class ResourceServiceCollector:
         self._on_connect = on_connect
         self._connected = False
         self._revision = ""
+        self._served: Optional[ClusterSnapshot] = None
         self._thread = threading.Thread(target=self._stream, name="falcon-resource-stream", daemon=True)
         self._thread.start()
 
@@ -784,6 +819,26 @@ class ResourceServiceCollector:
     def last_snapshot(self) -> Optional[ClusterSnapshot]:
         with self._condition:
             return self._snapshot
+
+    def _heartbeat(self, line: str) -> None:
+        """Mark data stale while the service reports no recent upstream success."""
+        served = self._served
+        if served is None:
+            return
+        try:
+            last_success = float(line.split()[2])
+        except (IndexError, ValueError):
+            return  # older servers send a bare keepalive
+        age = time.time() - last_success
+        if last_success > 0 and age > STREAM_STALE_AFTER_SECONDS:
+            if not served.stale:
+                self._set(served.mark_stale(
+                    f"resource service {self.url} has not refreshed cluster data "
+                    f"for {int(age)}s"
+                ))
+        elif self.last_snapshot is not served:
+            # Collector recovered without a semantic change: restore served data.
+            self._set(served)
 
     def _set(self, snapshot: ClusterSnapshot) -> None:
         with self._condition:
@@ -801,19 +856,22 @@ class ResourceServiceCollector:
                     "GET",
                     f"{self.url}/v1/stream",
                     headers=headers,
-                    timeout=httpx.Timeout(self.timeout, read=None),
+                    timeout=httpx.Timeout(self.timeout, read=STREAM_READ_TIMEOUT_SECONDS),
                 ) as response:
                     response.raise_for_status()
                     data: list[str] = []
                     for line in response.iter_lines():
                         if self._closed.is_set():
                             return
-                        if line.startswith("data:"):
+                        if line.startswith(": keepalive"):
+                            self._heartbeat(line)
+                        elif line.startswith("data:"):
                             data.append(line[5:].lstrip())
                         elif line == "" and data:
                             value = json.loads("\n".join(data))
                             self._revision, snapshot = decode_envelope(value)
                             self.client._save(value)
+                            self._served = snapshot
                             self._set(snapshot)
                             if not self._connected and self._on_connect is not None:
                                 self._connected = True
@@ -821,7 +879,10 @@ class ResourceServiceCollector:
                             data = []
                             delay = 0.25
             except Exception as exc:
-                detail = f"resource service {self.url}: {type(exc).__name__}: {exc}"
+                if isinstance(exc, httpx.TimeoutException):
+                    detail = f"resource service {self.url} is not responding ({type(exc).__name__})"
+                else:
+                    detail = f"resource service {self.url}: {type(exc).__name__}: {exc}"
                 with self._condition:
                     if self._snapshot is not None:
                         self._snapshot = self._snapshot.mark_stale(detail)
