@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.8 — 2026-12-15
+
+- Resources: when the shared resource service on node1 stops responding, the
+  header now shows "RESOURCE SERVICE DOWN: data from <time>, please report it"
+  in red, instead of silently showing an old snapshot. It clears by itself
+  once the service is back.
+- The resource service no longer slowly piles up stuck connections from
+  clients that have gone away, which could eventually make it hang. Ctrl+C
+  and `kill` now stop it straight away, and `kill -USR1` prints what it is
+  doing for troubleshooting.
+
+Update the resource service on node1 before upgrading clients. Older
+services make the new warning flash briefly during quiet periods.
+
 ## 0.5.7 — 2026-11-25
 
 - Jobs whose command or environment contains values like `2e-3` or `1e5` now
