@@ -665,7 +665,10 @@ class ResourceHTTPServer(ThreadingHTTPServer):
     # Do not join handler threads on close: a stuck stream must never block
     # Ctrl+C / SIGTERM shutdown.
     block_on_close = False
-    allow_reuse_address = False
+    # Lets a restarted server bind while the previous one's connections sit in
+    # TIME_WAIT (up to 60s). Linux still refuses a second live listener, and the
+    # publisher lock keeps the state directory exclusive.
+    allow_reuse_address = True
 
     def __init__(self, address: tuple[str, int], state: ResourceState, *, inherited_socket: Optional[socket.socket] = None):
         super().__init__(address, _ResourceHandler, bind_and_activate=inherited_socket is None)

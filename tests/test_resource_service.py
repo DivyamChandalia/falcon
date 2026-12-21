@@ -285,6 +285,21 @@ class ResourceHTTPTests(unittest.TestCase):
         self.assertFalse(closer.is_alive())
         connection.close()
 
+    def test_restart_can_rebind_while_old_connections_are_in_time_wait(self) -> None:
+        connection = http.client.HTTPConnection(self.host, self.port, timeout=2)
+        # Connection: close makes the server close first, leaving TIME_WAIT on
+        # the server's port, which is what a restarted service runs into.
+        connection.request("GET", "/healthz", headers={"Connection": "close"})
+        connection.getresponse().read()
+        connection.close()
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+        replacement = ResourceHTTPServer((self.host, self.port), self.state)
+        replacement.server_close()
+        del self.server  # already closed; tearDown only cleans up the directory
+        self.temporary.cleanup()
+
 
 class ResourceStreamHeartbeatTests(unittest.TestCase):
     def collector(self):
