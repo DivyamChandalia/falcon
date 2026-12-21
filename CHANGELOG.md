@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.9 — 2026-12-21
+
+- Eviction warnings follow the cluster's new policy. H100 and PRO6000 GPUs
+  are at risk below 75% GPU utilization or below 60 GiB of VRAM in use per
+  GPU. A6000 and 2080 Ti GPUs are at risk only below 10% GPU utilization;
+  their VRAM no longer counts. Before, VRAM was judged as a percentage of the
+  card against the same floor as utilization.
+- Dashboard shows VRAM as GiB per GPU in job details and in the eviction
+  warning, for example `VRAM 48.0 GiB/GPU < 60 GiB`.
+- The VRAM floor is a new GPU preset setting, `minimum_vram_gib`. Existing
+  configurations pick up the defaults automatically; no setup is needed.
+- Fixed resource service downtime. The shared service on node1 now restarts
+  on its own after a reboot, crash or hang, and comes back within seconds.
+  Before, a restarted service could fail with "Address already in use" for
+  up to a minute.
+- If you read Falcon's JSON in scripts: `falcon metrics` now reports
+  `utilization.vram_gib_per_gpu`, and `eviction_policy` reports
+  `minimum_average_vram_gib_per_gpu` (null for A6000 and 2080 Ti) in place of
+  `minimum_average_vram_utilization_percent`. The agent `job_metrics` tool
+  reports `vram_average_gib`, `vram_ema_gib`, `gpu_floor_percent` and
+  `vram_floor_gib` in place of `vram_average_percent` and `vram_ema_percent`.
+
+Run `falcon update` to refresh the agent skills, then reconnect Falcon MCP in
+your coding agent.
+
 ## 0.5.8 — 2026-12-15
 
 - Resources: when the shared resource service on node1 stops responding, the
