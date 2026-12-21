@@ -56,8 +56,10 @@ class AgentSkillTests(unittest.TestCase):
             "job_metrics", "restart_job", "cancel_job",
         ):
             self.assertIn(f"`{tool}`", skill)
-        self.assertIn("H100/PRO6000 use 75%", skill)
-        self.assertIn("A6000/2080Ti use 10%", skill)
+        self.assertIn(
+            "H100/PRO6000 need at least 75% GPU utilization and 60 GiB VRAM in use", skill
+        )
+        self.assertIn("A6000/2080Ti need at least 10% GPU utilization (VRAM not checked)", skill)
         self.assertIn("yield_time_ms=604800000", skill)
         for removed in (
             "falcon h100x2",

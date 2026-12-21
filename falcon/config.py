@@ -81,6 +81,7 @@ USER_DEFAULTS: Dict[str, Any] = {
         "h100": {
             "gpu_type": "h100",
             "minimum_utilization": 75,
+            "minimum_vram_gib": 60,
             "max_count": 8,
         },
         "a6000": {
@@ -96,6 +97,7 @@ USER_DEFAULTS: Dict[str, Any] = {
         "pro6000": {
             "gpu_type": "pro6000",
             "minimum_utilization": 75,
+            "minimum_vram_gib": 60,
             "max_count": 2,
         },
     },
@@ -422,6 +424,24 @@ def validate_config(config: Dict[str, Any]) -> None:
         ):
             raise ValueError(
                 f"presets.{name}.max_count must be a positive integer"
+            )
+        utilization = preset.get("minimum_utilization")
+        if utilization is not None and (
+            isinstance(utilization, bool)
+            or not isinstance(utilization, (int, float))
+            or not 0 <= utilization <= 100
+        ):
+            raise ValueError(
+                f"presets.{name}.minimum_utilization must be between 0 and 100"
+            )
+        vram = preset.get("minimum_vram_gib")
+        if vram is not None and (
+            isinstance(vram, bool)
+            or not isinstance(vram, (int, float))
+            or vram <= 0
+        ):
+            raise ValueError(
+                f"presets.{name}.minimum_vram_gib must be a positive number or null"
             )
         override = preset.get("shared_memory_percent")
         if override is not None and not 0 < float(override) <= 100:

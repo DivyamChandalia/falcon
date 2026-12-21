@@ -75,6 +75,7 @@ from .launcher import (
 )
 from .models import GPURequest, JobRequest, NodeResources
 from .output import dumps, render_table
+from .eviction import DEFAULT_GPU_FLOOR_PERCENT, eviction_thresholds
 from .planning import AUTO_NODE, canonical_gpu, plan_cpu_resources, plan_resources, select_node
 from .resource_service import (
     ResourceServiceClient,
@@ -1204,12 +1205,7 @@ def _metrics_command(
 
     requested_job = args.job
     namespace = _namespace_value(args, config)
-    thresholds = {
-        canonical_gpu(str(preset["gpu_type"])): float(
-            preset.get("minimum_utilization", 30)
-        )
-        for preset in config.get("presets", {}).values()
-    }
+    thresholds, vram_thresholds = eviction_thresholds(config)
     dashboard = config.get("dashboard", {})
     collector = UsageCollector(
         namespace,
@@ -1219,10 +1215,12 @@ def _metrics_command(
         streaming_gpu=True,
         metrics_url=None,
         collect_availability=False,
+        vram_thresholds=vram_thresholds,
     )
     samples: Dict[str, List[float]] = {
         "gpu": [],
         "vram": [],
+        "vram_gib": [],
         "cpu": [],
         "memory": [],
     }
@@ -1249,6 +1247,9 @@ def _metrics_command(
                 samples["vram"].append(
                     row.gpu_memory_used_gib / row.gpu_memory_total_gib * 100
                 )
+                samples["vram_gib"].append(
+                    row.gpu_memory_used_gib / row.gpu_allocated_count
+                )
             if row.cpu_metrics_available and row.cpu_allocated > 0:
                 samples["cpu"].append(row.cpu_used / row.cpu_allocated * 100)
             if row.cpu_metrics_available and row.memory_allocated_gib > 0:
@@ -1267,18 +1268,21 @@ def _metrics_command(
         else None
     )
     floor = (
-        thresholds.get(canonical_gpu(gpu_model), 30.0)
+        thresholds.get(canonical_gpu(gpu_model), DEFAULT_GPU_FLOOR_PERCENT)
         if gpu_model
         else None
     )
+    # None when there is no GPU or this GPU model has no VRAM floor.
+    vram_floor = vram_thresholds.get(canonical_gpu(gpu_model)) if gpu_model else None
     utilization = {
         "gpu_percent": _percent_summary(samples["gpu"]),
         "vram_percent": _percent_summary(samples["vram"]),
+        "vram_gib_per_gpu": _percent_summary(samples["vram_gib"]),
         "cpu_percent": _percent_summary(samples["cpu"]),
         "memory_percent": _percent_summary(samples["memory"]),
     }
     gpu_average = utilization["gpu_percent"]["average"]
-    vram_average = utilization["vram_percent"]["average"]
+    vram_average = utilization["vram_gib_per_gpu"]["average"]
     data = {
         "job": requested_job,
         "status": latest.status,
@@ -1304,11 +1308,11 @@ def _metrics_command(
                 if floor is None or gpu_average is None
                 else gpu_average >= floor
             ),
-            "minimum_average_vram_utilization_percent": floor,
+            "minimum_average_vram_gib_per_gpu": vram_floor,
             "observed_average_vram_meets_minimum": (
                 None
-                if floor is None or vram_average is None
-                else vram_average >= floor
+                if vram_floor is None or vram_average is None
+                else vram_average >= vram_floor
             ),
         },
     }

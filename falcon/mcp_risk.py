@@ -60,7 +60,11 @@ def _percent(used: Any, total: Any) -> Optional[float]:
 
 
 class McpGpuRiskEvaluator:
-    """Evaluate rolling GPU/VRAM floors for MCP-observed Jobs."""
+    """Evaluate rolling GPU/VRAM floors for MCP-observed Jobs.
+
+    GPU utilization is compared in percent. VRAM is the memory in use on each
+    physical GPU, in GiB, and is only judged when the GPU model has a VRAM floor.
+    """
 
     def __init__(
         self,
@@ -143,8 +147,14 @@ class McpGpuRiskEvaluator:
         devices: Iterable[Any] | Mapping[str, Any],
         threshold: float,
         now: Optional[float] = None,
+        *,
+        vram_threshold_gib: Optional[float] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Return MCP risk details, or ``None`` if per-GPU data is absent."""
+        """Return MCP risk details, or ``None`` if per-GPU data is absent.
+
+        ``threshold`` is the GPU utilization floor (percent); ``vram_threshold_gib``
+        is the per-GPU VRAM-in-use floor, or ``None`` when VRAM is not judged.
+        """
 
         device_values = self._devices(devices)
         if not device_values:
@@ -171,9 +181,15 @@ class McpGpuRiskEvaluator:
 
         for identity, device in device_values:
             gpu_value = _number(_value(device, "utilization"))
-            vram_value = _percent(
+            vram_percent = _percent(
                 _value(device, "memory_used_gib"),
                 _value(device, "memory_total_gib"),
+            )
+            # Risk compares absolute VRAM in use; the percentage is informational.
+            vram_value = (
+                _number(_value(device, "memory_used_gib"))
+                if vram_percent is not None
+                else None
             )
             if gpu_value is None and vram_value is None:
                 continue
@@ -267,7 +283,11 @@ class McpGpuRiskEvaluator:
                 self.startup_time_seconds + self.min_window_seconds
             )
             gpu_low = gpu_average is not None and gpu_average < threshold
-            vram_low = vram_average is not None and vram_average < threshold
+            vram_low = (
+                vram_threshold_gib is not None
+                and vram_average is not None
+                and vram_average < vram_threshold_gib
+            )
             device_gpu_risk = False
             device_vram_risk = False
             if not in_startup and not state.qualified:
@@ -277,7 +297,7 @@ class McpGpuRiskEvaluator:
                     device_vram_risk = vram_low
                 metrics_ready = (
                     (gpu_value is None or gpu_ready)
-                    and (vram_value is None or vram_ready)
+                    and (vram_value is None or vram_threshold_gib is None or vram_ready)
                 )
                 if qualification_ready and metrics_ready and not (
                     device_gpu_risk or device_vram_risk
@@ -297,11 +317,12 @@ class McpGpuRiskEvaluator:
                     "name": str(_value(device, "name", "—") or "—"),
                     "uuid": str(_value(device, "uuid", "—") or "—"),
                     "gpu_percent": gpu_value,
-                    "vram_percent": vram_value,
+                    "vram_percent": vram_percent,
+                    "vram_used_gib": vram_value,
                     "gpu_window_average": gpu_average,
-                    "vram_window_average": vram_average,
+                    "vram_window_average_gib": vram_average,
                     "gpu_ema": state.gpu_ema,
-                    "vram_ema": state.vram_ema,
+                    "vram_ema_gib": state.vram_ema,
                     "window_seconds": window_seconds,
                     "gpu_at_risk": device_gpu_risk,
                     "vram_at_risk": device_vram_risk,
@@ -322,10 +343,12 @@ class McpGpuRiskEvaluator:
             "at_risk": gpu_at_risk or vram_at_risk,
             "gpu_at_risk": gpu_at_risk,
             "vram_at_risk": vram_at_risk,
+            "gpu_floor_percent": threshold,
+            "vram_floor_gib": vram_threshold_gib,
             "gpu_average": min(gpu_averages) if gpu_averages else None,
-            "vram_average": min(vram_averages) if vram_averages else None,
+            "vram_average_gib": min(vram_averages) if vram_averages else None,
             "gpu_ema": min(gpu_emas) if gpu_emas else None,
-            "vram_ema": min(vram_emas) if vram_emas else None,
+            "vram_ema_gib": min(vram_emas) if vram_emas else None,
             "window_seconds": min(window_lengths) if window_lengths else None,
             "phase": phase,
             "startup_remaining_seconds": (

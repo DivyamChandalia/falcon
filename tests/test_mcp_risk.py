@@ -33,7 +33,7 @@ def test_low_vram_emits_risk_with_non_aligned_sampling(cadence):
     first_risk_at = None
     for i in range(200):
         now = i * cadence
-        risk = evaluator.evaluate("vram-job", [device], 75, now=now)
+        risk = evaluator.evaluate("vram-job", [device], 75, now=now, vram_threshold_gib=60)
         assert not risk["gpu_at_risk"]
         if now < evaluator.startup_time_seconds + evaluator.min_window_seconds:
             assert not risk["at_risk"]
@@ -45,7 +45,8 @@ def test_low_vram_emits_risk_with_non_aligned_sampling(cadence):
         evaluator.startup_time_seconds + evaluator.min_window_seconds + 2 * cadence
     )
     assert risk["devices"][0]["vram_at_risk"]
-    assert risk["vram_average"] == pytest.approx(100 / 96)
+    assert risk["vram_average_gib"] == pytest.approx(1.0)
+    assert risk["vram_floor_gib"] == 60
 
 
 def test_healthy_irregular_samples_qualify_and_grow_the_window():
@@ -53,7 +54,9 @@ def test_healthy_irregular_samples_qualify_and_grow_the_window():
     device = _device(0, 99)
     device.update(memory_used_gib=95, memory_total_gib=96)
     for i in range(200):
-        risk = evaluator.evaluate("healthy-job", [device], 75, now=i * 1.37)
+        risk = evaluator.evaluate(
+            "healthy-job", [device], 75, now=i * 1.37, vram_threshold_gib=60
+        )
         assert not risk["at_risk"]
     assert risk["phase"] == "steady"
     assert risk["window_seconds"] > 30
@@ -100,3 +103,41 @@ def test_mcp_qualified_window_grows_and_does_not_debounce_for_five_minutes() -> 
     assert risk is not None
     assert risk["devices"][0]["window_seconds"] == 7.0
     assert risk["at_risk"] is True
+
+
+def _run_steady(evaluator, job, device, threshold, vram_threshold_gib):
+    risk = None
+    for i in range(200):
+        risk = evaluator.evaluate(
+            job, [device], threshold, now=i * 1.37, vram_threshold_gib=vram_threshold_gib
+        )
+    return risk
+
+
+def test_vram_floor_is_absolute_gib_per_gpu_not_a_percentage():
+    # PRO6000 (96 GiB): 64 GiB in use is only 67% of the card, which the old
+    # percentage floor flagged, but it clears the 60 GiB floor.
+    device = _device(0, 99)
+    device.update(memory_used_gib=64, memory_total_gib=96)
+    risk = _run_steady(McpGpuRiskEvaluator(), "pro6000-job", device, 75, 60)
+    assert not risk["at_risk"]
+    assert risk["devices"][0]["vram_used_gib"] == 64
+    assert risk["devices"][0]["vram_percent"] == pytest.approx(64 / 96 * 100)
+
+    device.update(memory_used_gib=59)
+    risk = _run_steady(McpGpuRiskEvaluator(), "pro6000-low", device, 75, 60)
+    assert risk["vram_at_risk"] and not risk["gpu_at_risk"]
+
+
+def test_gpu_models_without_a_vram_floor_ignore_low_vram():
+    # 2080Ti/A6000 policy: GPU utilization only.
+    device = _device(0, 50)
+    device.update(memory_used_gib=0.1, memory_total_gib=48)
+    risk = _run_steady(McpGpuRiskEvaluator(), "a6000-job", device, 10, None)
+    assert not risk["at_risk"]
+    assert risk["phase"] == "steady"
+    assert risk["vram_floor_gib"] is None
+
+    device.update(utilization=5)
+    risk = _run_steady(McpGpuRiskEvaluator(), "a6000-idle", device, 10, None)
+    assert risk["gpu_at_risk"] and not risk["vram_at_risk"]

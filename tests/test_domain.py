@@ -364,6 +364,44 @@ class ManifestTests(unittest.TestCase):
             validate_config(value)
 
 
+class EvictionPolicyTests(unittest.TestCase):
+    def test_default_floors_match_the_cluster_policy(self) -> None:
+        from falcon.eviction import eviction_thresholds
+
+        gpu, vram = eviction_thresholds(DEFAULT_CONFIG)
+        self.assertEqual(gpu, {"h100": 75.0, "a6000": 10.0, "2080ti": 10.0, "pro6000": 75.0})
+        # A6000/2080Ti are judged on GPU utilization alone.
+        self.assertEqual(vram, {"h100": 60.0, "pro6000": 60.0})
+
+    def test_saved_configs_without_a_vram_floor_inherit_the_default(self) -> None:
+        from falcon.config import load_config
+        from falcon.eviction import eviction_thresholds
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "falconrc"
+            # The shape `falcon setup` wrote before VRAM floors existed.
+            path.write_text(
+                "presets:\n"
+                "  h100: {gpu_type: h100, minimum_utilization: 75}\n"
+                "  a6000: {gpu_type: a6000, minimum_utilization: 10}\n"
+                "  pro6000: {gpu_type: pro6000, minimum_utilization: 75, minimum_vram_gib: null}\n",
+                encoding="utf-8",
+            )
+            _, vram = eviction_thresholds(load_config(str(path)))
+        self.assertEqual(vram, {"h100": 60.0})
+
+    def test_invalid_floors_are_rejected(self) -> None:
+        for key, value in (
+            ("minimum_vram_gib", 0),
+            ("minimum_vram_gib", "60"),
+            ("minimum_utilization", 120),
+        ):
+            config = copy.deepcopy(DEFAULT_CONFIG)
+            config["presets"]["h100"][key] = value
+            with self.assertRaisesRegex(ValueError, key):
+                validate_config(config)
+
+
 class OutputTests(unittest.TestCase):
     def test_json_is_one_ansi_free_versioned_object(self) -> None:
         value = dumps("Example", {"available": None, "count": 0})

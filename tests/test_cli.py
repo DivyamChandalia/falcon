@@ -1193,11 +1193,13 @@ class InspectionCliTests(CliHarness):
         self.assertFalse(
             value["data"]["eviction_policy"]["observed_average_meets_minimum"]
         )
+        # 20 then 40 GiB across 2 GPUs: 10 and 20 GiB in use per GPU.
+        self.assertEqual(utilization["vram_gib_per_gpu"]["average"], 15.0)
         self.assertEqual(
             value["data"]["eviction_policy"][
-                "minimum_average_vram_utilization_percent"
+                "minimum_average_vram_gib_per_gpu"
             ],
-            75.0,
+            60.0,
         )
         self.assertFalse(
             value["data"]["eviction_policy"][

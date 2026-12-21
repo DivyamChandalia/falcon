@@ -201,7 +201,7 @@ class MetricsCollectorTests(unittest.TestCase):
 
 
 class DashboardAvailabilityTests(unittest.TestCase):
-    def test_eviction_risk_uses_the_same_floor_for_gpu_and_vram(self) -> None:
+    def test_eviction_risk_needs_a_full_window_below_the_floor(self) -> None:
         collector = UsageCollector(
             "research",
             {"a6000": 10.0},
@@ -225,6 +225,63 @@ class DashboardAvailabilityTests(unittest.TestCase):
                 collector.vram_risk_samples,
             )
         )
+
+    def _risk_row(self, gpu_type: str, used_gib: float, total_gib: float, gpus: int = 2):
+        from falcon.dashboard import GpuSample
+        from falcon.eviction import eviction_thresholds
+        from falcon.config import DEFAULT_CONFIG
+
+        thresholds, vram_thresholds = eviction_thresholds(DEFAULT_CONFIG)
+        collector = UsageCollector(
+            "research",
+            thresholds,
+            0.1,
+            risk_average_samples=2,
+            collect_availability=False,
+            vram_thresholds=vram_thresholds,
+        )
+        pod = {
+            "kind": "Pod",
+            "metadata": {"name": "train-abc", "labels": {"job-name": "train"}},
+            "spec": {
+                "nodeSelector": {"gpu-type": gpu_type},
+                "containers": [
+                    {"name": "main", "resources": {"limits": {"nvidia.com/gpu": gpus}}}
+                ],
+            },
+            "status": {"phase": "Running"},
+        }
+        sample = GpuSample(
+            utilization=99.0,
+            memory_used_gib=used_gib * gpus,
+            memory_total_gib=total_gib * gpus,
+            gpu_count=gpus,
+        )
+        rows = []
+        with patch("falcon.dashboard.connected_jobs", return_value=set()):
+            for _ in range(2):
+                rows = collector._build_rows(
+                    [pod], {}, {"train-abc": sample}, sample_metrics=True
+                )
+        return rows[0]
+
+    def test_h100_and_pro6000_need_60_gib_of_vram_per_gpu(self) -> None:
+        low = self._risk_row("h100", used_gib=50, total_gib=80)
+        self.assertEqual(low.vram_risk_average, 50.0)
+        self.assertEqual(low.vram_risk_threshold, 60.0)
+        self.assertTrue(low.vram_at_risk)
+        self.assertFalse(low.gpu_at_risk)
+        # 64 of 96 GiB is 67% of a PRO6000, which no longer counts as low.
+        healthy = self._risk_row("pro6000", used_gib=64, total_gib=96)
+        self.assertFalse(healthy.vram_at_risk)
+        self.assertFalse(healthy.at_risk)
+
+    def test_a6000_and_2080ti_are_judged_on_gpu_utilization_only(self) -> None:
+        for gpu_type, total in (("a6000", 48), ("2080ti", 11)):
+            row = self._risk_row(gpu_type, used_gib=0.5, total_gib=total)
+            self.assertIsNone(row.vram_risk_threshold)
+            self.assertFalse(row.vram_at_risk)
+            self.assertFalse(row.at_risk)
 
     def test_dashboard_uses_metrics_headroom_without_listing_nodes(self) -> None:
         nodes = [

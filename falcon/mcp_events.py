@@ -1694,7 +1694,9 @@ class Monitor:
                             "phase",
                             "window_seconds",
                             "gpu_ema_percent",
-                            "vram_ema_percent",
+                            "gpu_floor_percent",
+                            "vram_ema_gib",
+                            "vram_floor_gib",
                             "per_gpu",
                         ):
                             if field in policy:

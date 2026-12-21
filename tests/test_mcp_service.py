@@ -1646,6 +1646,7 @@ def test_metric_collector_is_context_pinned_and_sampled_once_per_second(
         "streaming_gpu": True,
         "collect_availability": False,
         "context": "research-context",
+        "vram_thresholds": {"h100": 60.0, "pro6000": 60.0},
     }
     asyncio.run(service.close())
     assert calls["close"] == 1

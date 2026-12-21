@@ -45,6 +45,7 @@ from .cluster import build_cluster_snapshot, build_job_snapshot
 from .coder import generate_workspace_name
 from .config import gpu_preset_max_count
 from .dashboard import UsageCollector
+from .eviction import DEFAULT_GPU_FLOOR_PERCENT, eviction_thresholds
 from .kubernetes import KubernetesClient, KubernetesError, ProcessResult, retry_kubernetes_operation
 from .launcher import resolve_environment
 from .manifest import build_job_manifest
@@ -1781,15 +1782,14 @@ class JobService:
             or value("gpu_type")
             or ""
         )
-        thresholds = {
-            canonical_gpu(str(item.get("gpu_type"))): float(
-                item.get("minimum_utilization", 30)
-            )
-            for item in (self.config.get("presets") or {}).values()
-            if isinstance(item, Mapping) and item.get("gpu_type")
-        }
-        threshold = thresholds.get(canonical_gpu(str(gpu_type)), 30.0)
-        return evaluator.evaluate(ref["uid"], devices, threshold)
+        thresholds, vram_thresholds = eviction_thresholds(self.config)
+        model = canonical_gpu(str(gpu_type))
+        return evaluator.evaluate(
+            ref["uid"],
+            devices,
+            thresholds.get(model, DEFAULT_GPU_FLOOR_PERCENT),
+            vram_threshold_gib=vram_thresholds.get(model),
+        )
 
     def _collector_for(self, ref: Mapping[str, str]) -> Any:
         if self._closed:
@@ -1808,19 +1808,14 @@ class JobService:
             collector = self._metrics_collectors.get(key)
             if collector is not None:
                 return collector
-            thresholds = {
-                canonical_gpu(str(value.get("gpu_type"))): float(
-                    value.get("minimum_utilization", 30)
-                )
-                for value in (self.config.get("presets") or {}).values()
-                if isinstance(value, Mapping) and value.get("gpu_type")
-            }
+            thresholds, vram_thresholds = eviction_thresholds(self.config)
             dashboard = self.config.get("dashboard") or {}
             kwargs = {
                 "job_filter": ref["name"],
                 "streaming_gpu": True,
                 "collect_availability": False,
                 "context": self.context,
+                "vram_thresholds": vram_thresholds,
             }
             collector = UsageCollector(
                 ref["namespace"],
@@ -3820,8 +3815,9 @@ def _metric_mapping(
         if risk_policy is not None
         else value("gpu_risk_average")
     )
+    # VRAM risk values are GiB in use per GPU, not percentages.
     vram_risk_average = (
-        risk_policy.get("vram_average")
+        risk_policy.get("vram_average_gib")
         if risk_policy is not None
         else value("vram_risk_average")
     )
@@ -3831,9 +3827,19 @@ def _metric_mapping(
         else value("gpu_risk_ema")
     )
     vram_risk_ema = (
-        risk_policy.get("vram_ema")
+        risk_policy.get("vram_ema_gib")
         if risk_policy is not None
         else value("vram_risk_ema")
+    )
+    gpu_floor = (
+        risk_policy.get("gpu_floor_percent")
+        if risk_policy is not None
+        else value("gpu_risk_threshold")
+    )
+    vram_floor = (
+        risk_policy.get("vram_floor_gib")
+        if risk_policy is not None
+        else value("vram_risk_threshold")
     )
     risk_phase = (
         risk_policy.get("phase")
@@ -3935,8 +3941,11 @@ def _metric_mapping(
             "window_seconds": risk_window,
             "gpu_ema_percent": risk_ema if gpu_available else None,
             "gpu_average_percent": risk_average if gpu_available else None,
-            "vram_average_percent": vram_risk_average if gpu_available else None,
-            "vram_ema_percent": vram_risk_ema if gpu_available else None,
+            "gpu_floor_percent": gpu_floor if has_gpu else None,
+            # null when this GPU model's policy has no VRAM floor
+            "vram_floor_gib": vram_floor if has_gpu else None,
+            "vram_average_gib": vram_risk_average if gpu_available else None,
+            "vram_ema_gib": vram_risk_ema if gpu_available else None,
             "per_gpu": per_gpu if gpu_available else [],
         },
     }

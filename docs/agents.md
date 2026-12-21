@@ -44,8 +44,9 @@ For the CLI fallback and legacy skill, launches are detached by default.
 After launch, agents report the Job name and
 return unless observation was explicitly requested; they must not add
 `-f`/`--follow` themselves. Metrics always emits JSON. The skill records the
-eviction floors—75% for H100/PRO6000 and 10% for A6000/2080Ti, applied to
-each physical GPU's GPU and VRAM utilization—and directs all other specific
+eviction floors for each physical GPU—at least 75% GPU utilization and 60 GiB
+of VRAM in use on H100/PRO6000, and at least 10% GPU utilization on
+A6000/2080Ti, where VRAM is not checked—and directs all other specific
 inspection to one targeted `kubectl` command.
 
 Managed installs are idempotent. `falcon setup` refreshes modified

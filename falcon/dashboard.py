@@ -23,6 +23,7 @@ from .config import (
 )
 from .dashboard_inventory import DashboardInventory
 from .dashboard_logs import DashboardLogManager
+from .eviction import eviction_thresholds
 from .kubernetes import KubernetesClient
 from .resource_service import ResourceServiceCollector
 from .resources import canonical_gpu, fetch_nodes
@@ -131,8 +132,10 @@ class JobUsage:
     gpu_metrics_available: bool = True
     cpu_metrics_available: bool = True
     gpu_devices: List[GpuDevice] = field(default_factory=list)
-    gpu_risk_average: Optional[float] = None
-    gpu_risk_threshold: Optional[float] = None
+    gpu_risk_average: Optional[float] = None  # percent
+    gpu_risk_threshold: Optional[float] = None  # percent
+    # Average VRAM in use per allocated GPU, in GiB. The threshold is None for
+    # GPU models whose eviction policy has no VRAM floor.
     vram_risk_average: Optional[float] = None
     vram_risk_threshold: Optional[float] = None
     gpu_at_risk: bool = False
@@ -876,6 +879,7 @@ class UsageCollector:
         resource_source: Optional[Any] = None,
         context: Optional[str] = None,
         inventory_source: Optional[Any] = None,
+        vram_thresholds: Optional[Mapping[str, float]] = None,
     ):
         self.namespace = namespace
         self.context = context
@@ -885,6 +889,8 @@ class UsageCollector:
         self._latest_live: Dict[str, Tuple[float, float]] = {}
         self._latest_metrics_at = 0.0
         self.thresholds = thresholds
+        # Minimum average VRAM in use per GPU (GiB), by canonical GPU model.
+        self.vram_thresholds: Dict[str, float] = dict(vram_thresholds or {})
         self.ema_alpha = ema_alpha
         self.job_filter = job_filter
         self.ema_warmup_samples = ema_warmup_samples
@@ -1311,6 +1317,7 @@ class UsageCollector:
                 "gpu_samples": 0,
                 "vram_used": 0.0,
                 "vram_total": 0.0,
+                "vram_gpus": 0,
                 "cpu_used": 0.0,
                 "cpu_requested": cpu_request,
                 "memory_used": 0.0,
@@ -1385,6 +1392,8 @@ class UsageCollector:
                 group["gpu_samples"] += sample.gpu_count
             group["vram_used"] += sample.memory_used_gib
             group["vram_total"] += sample.memory_total_gib
+            if sample.memory_total_gib > 0:
+                group["vram_gpus"] += sample.gpu_count
             group["gpu_devices"].extend(sample.devices)
 
         result: List[JobUsage] = []
@@ -1410,10 +1419,15 @@ class UsageCollector:
             vram_utilization = _percent(
                 group["vram_used"], group["vram_total"]
             )
+            vram_per_gpu_gib = (
+                group["vram_used"] / group["vram_gpus"]
+                if vram_utilization is not None and group["vram_gpus"]
+                else None
+            )
             vram_risk_average = None
-            if vram_utilization is not None:
+            if vram_per_gpu_gib is not None:
                 if sample_metrics:
-                    vram_risk_average = self._update_vram_risk_average(job, vram_utilization)
+                    vram_risk_average = self._update_vram_risk_average(job, vram_per_gpu_gib)
                 else:
                     values = self.vram_risk_samples.get(job, ())
                     vram_risk_average = sum(values) / len(values) if values else None
@@ -1439,17 +1453,18 @@ class UsageCollector:
             threshold = self.thresholds.get(
                 canonical_gpu(requested_gpu_type), 30
             )
+            vram_threshold = self.vram_thresholds.get(canonical_gpu(requested_gpu_type))
             gpu_at_risk = self._eviction_risk(
                 job,
                 risk_average,
                 group["allocated_gpu_count"],
                 threshold,
             )
-            vram_at_risk = self._eviction_risk(
+            vram_at_risk = vram_threshold is not None and self._eviction_risk(
                 job,
                 vram_risk_average,
                 group["allocated_gpu_count"],
-                threshold,
+                vram_threshold,
                 self.vram_risk_samples,
             )
             at_risk = gpu_at_risk or vram_at_risk
@@ -1558,7 +1573,7 @@ class UsageCollector:
                 gpu_risk_average=risk_average,
                 gpu_risk_threshold=threshold,
                 vram_risk_average=vram_risk_average,
-                vram_risk_threshold=threshold,
+                vram_risk_threshold=vram_threshold,
                 gpu_at_risk=gpu_at_risk,
                 vram_at_risk=vram_at_risk,
                 gpu_requested_type=requested_gpu_type,
@@ -1629,12 +1644,9 @@ class DemoUsageCollector:
             allocated = job.allocated
             running = job.status == "Running"
             has_metrics = running and "missing-metrics" not in job.name
-            risk_threshold = (
-                75.0
-                if canonical_gpu(job.gpu_requested_model or "")
-                in {"h100", "pro6000"}
-                else 10.0
-            )
+            large_gpu = canonical_gpu(job.gpu_requested_model or "") in {"h100", "pro6000"}
+            risk_threshold = 75.0 if large_gpu else 10.0
+            vram_risk_threshold = 60.0 if large_gpu else None
             utilization = (
                 8.0
                 if "eviction-risk" in job.name
@@ -1686,8 +1698,8 @@ class DemoUsageCollector:
                     cpu_metrics_available=running,
                     gpu_risk_average=utilization,
                     gpu_risk_threshold=risk_threshold,
-                    vram_risk_average=vram_utilization,
-                    vram_risk_threshold=risk_threshold,
+                    vram_risk_average=21.5 if vram_utilization is not None else None,
+                    vram_risk_threshold=vram_risk_threshold,
                     gpu_at_risk=gpu_at_risk,
                     vram_at_risk=False,
                     gpu_requested_type=job.gpu_requested_model or "-",
@@ -1791,10 +1803,7 @@ def run_dashboard(
         probe = KubernetesClient(namespace)
         context = probe._run(["config", "current-context"]).stdout.strip() or None
         inventory = DashboardInventory(KubernetesClient(namespace, context=context))
-    thresholds = {
-        preset["gpu_type"].lower(): float(preset.get("minimum_utilization", 30))
-        for preset in config["presets"].values()
-    }
+    thresholds, vram_thresholds = eviction_thresholds(config)
     dashboard = config.get("dashboard", {})
     collector = (
         DemoUsageCollector(demo_state)
@@ -1806,6 +1815,7 @@ def run_dashboard(
             streaming_gpu=True,
             inventory_source=inventory,
             context=context,
+            vram_thresholds=vram_thresholds,
             metrics_url=(
                 config.get("cluster", {}).get("kube_state_metrics_url")
                 if config.get("cluster", {}).get("resource_service_url") is None

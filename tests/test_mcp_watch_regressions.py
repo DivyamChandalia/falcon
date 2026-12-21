@@ -253,7 +253,7 @@ async def test_background_wait_delivers_vram_risk_after_irregular_samples(tmp_pa
         policy = evaluator.evaluate("job-uid", [{
             "index": 0, "uuid": "gpu-0", "utilization": 99,
             "memory_used_gib": 1, "memory_total_gib": 96,
-        }], 75, now=sample_index * 1.37)
+        }], 75, now=sample_index * 1.37, vram_threshold_gib=60)
         sample_index += 1
         return {"job-uid": {
             "available": True, "at_risk": policy["at_risk"],

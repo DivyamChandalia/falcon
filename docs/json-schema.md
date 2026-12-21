@@ -32,10 +32,12 @@ Kinds currently include `JobDryRun`, `SubmittedJob`, `JobList`, `Job`,
 `JobMetrics` reports current/minimum/maximum/arithmetic-average GPU, VRAM, CPU,
 and memory utilization over one bounded observation interval. Percentages use
 only the current active allocation. The response also includes raw allocation
-denominators and the configured average GPU/VRAM-utilization eviction floors.
-The `eviction_policy` object reports the GPU and VRAM floors and whether each
-observed average meets its floor; the dashboard treats either failing metric on
-any physical GPU as eviction risk. Monitoring applies a 120-second minimum
+denominators and the configured eviction floors. `utilization.vram_gib_per_gpu`
+reports the VRAM in use per allocated GPU in GiB. The `eviction_policy` object
+reports the GPU utilization floor (percent), the VRAM floor
+(`minimum_average_vram_gib_per_gpu`, or `null` for GPU models such as A6000 and
+2080Ti that have none), and whether each observed average meets its floor; the
+dashboard treats any failing floor on any physical GPU as eviction risk. Monitoring applies a 120-second minimum
 startup grace, a 30-second minimum qualification window, and then a rolling
 window that grows to five minutes. A slower ten-minute EMA is also exposed for
 diagnostics.

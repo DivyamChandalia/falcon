@@ -3569,7 +3569,7 @@ class FalconDashboard(App):
                 ("Completions", row.completions or "—"),
                 ("GPU EMA", "—" if row.gpu_ema is None else f"{row.gpu_ema:.1f}%"),
                 ("GPU 60s average", "—" if row.gpu_risk_average is None else f"{row.gpu_risk_average:.1f}%"),
-                ("VRAM 60s average", "—" if row.vram_risk_average is None else f"{row.vram_risk_average:.1f}%"),
+                ("VRAM 60s average", "—" if row.vram_risk_average is None else f"{row.vram_risk_average:.1f} GiB/GPU"),
                 ("Eviction risk", "YES" if row.at_risk else "No"),
             ]
             # Real dashboards have a selected attempt and log manager, so
@@ -3935,8 +3935,9 @@ class FalconDashboard(App):
                 average = "—" if row.gpu_risk_average is None else f"{row.gpu_risk_average:.1f}%"
                 reasons.append(f"GPU {average} < {threshold}")
             if row.vram_at_risk:
-                average = "—" if row.vram_risk_average is None else f"{row.vram_risk_average:.1f}%"
-                reasons.append(f"VRAM {average} < {threshold}")
+                average = "—" if row.vram_risk_average is None else f"{row.vram_risk_average:.1f} GiB"
+                floor = "—" if row.vram_risk_threshold is None else f"{row.vram_risk_threshold:.0f} GiB"
+                reasons.append(f"VRAM {average}/GPU < {floor}")
             risk = "! EVICTION RISK · " + " · ".join(reasons)
         text = Text()
         if layout == "wide":

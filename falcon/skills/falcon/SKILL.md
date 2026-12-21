@@ -57,5 +57,5 @@ node1 is a cordoned control node; never target it.
 - "Schedule for later", "queue", "wait for a GPU": submit now and use `scheduling_policy="wait_for_capacity"` on each wait. Capacity shortages stay silent; other errors, completion and eviction risk return. Do not resize or duplicate queued Jobs.
 - "Run now"/unspecified: `scheduling_policy="report_blocked"` reports blockers; both policies submit now.
 - Wait without polling; reuse continuations. Outages retry silently; cancellation leaves the Job running. Events entirely offline may be missed.
-- GPU/VRAM floors per physical GPU: H100/PRO6000 use 75%, A6000/2080Ti use 10%.
-  Either metric below its floor raises risk after at least 120s startup grace and a 30-second minimum rolling window growing to five minutes.
+- Eviction floors per physical GPU: H100/PRO6000 need at least 75% GPU utilization and 60 GiB VRAM in use; A6000/2080Ti need at least 10% GPU utilization (VRAM not checked).
+  Missing any floor raises risk after at least 120s startup grace and a 30-second minimum rolling window growing to five minutes.

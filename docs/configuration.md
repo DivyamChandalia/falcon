@@ -46,6 +46,7 @@ presets:
   h100:
     gpu_type: h100
     minimum_utilization: 75
+    minimum_vram_gib: 60
     max_count: 8
   a6000:
     gpu_type: a6000
@@ -58,6 +59,7 @@ presets:
   pro6000:
     gpu_type: pro6000
     minimum_utilization: 75
+    minimum_vram_gib: 60
     max_count: 2
 dashboard:
   ema_alpha: 0.1
@@ -75,6 +77,13 @@ coder:
     gpu_type: null
     gpu_count: null
 ```
+
+Each preset's eviction floors are `minimum_utilization`, the average GPU
+utilization in percent, and the optional `minimum_vram_gib`, the average VRAM in
+use per physical GPU in GiB. A preset without `minimum_vram_gib` (A6000 and
+2080Ti by default) is judged on GPU utilization alone. Existing configurations
+pick up the default VRAM floors automatically; set `minimum_vram_gib: null` to
+turn one off.
 
 Volume strings are `HOST_PATH[:MOUNT_PATH]`; paths must be absolute. Dict
 entries can also specify `name`, `host_path`, `mount_path`, `type`, and
