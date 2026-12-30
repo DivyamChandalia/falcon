@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.5.10 — 2026-12-30
+
+- After updating, run `falcon migrate` to copy your Hugging Face models into
+  the shared team cache. Later updates offer this automatically.
+- Jobs use the team's shared Hugging Face and uv caches on BeeGFS by default.
+  Falcon sets `HF_HOME`, `HF_XET_CACHE`, `UV_CACHE_DIR` and
+  `UV_LINK_MODE=copy` when you are in the `ai-team` group and the job mounts
+  `/media/beegfs-new`.
+- Your own cache settings still win. If `~/.falconrc` sets `HF_HOME`,
+  `HUGGINGFACE_HUB_CACHE` or `UV_CACHE_DIR`, `falcon migrate` shows the lines and
+  offers to remove them so your jobs use the shared cache. Set `runtime.shared_caches: false` to opt out.
+- `falcon migrate` can also point your zsh and bash terminals at the shared
+  caches. It shows the lines first, backs up your files, and is optional.
+  Afterwards open a new terminal, or `source` your `.zshrc` or `.bashrc`.
+- `falcon migrate` lists the models it found, their sizes and where they would
+  go, and copies nothing until you approve. Gated models are asked about
+  separately. Private models, datasets and your login token are never copied.
+- `falcon migrate` can then delete your own copies to free space. It asks first
+  and checks the team copies in full. Run it when no job is using your cache; it
+  refuses while you have unfinished Falcon jobs. Scripts with an old cache path
+  written in them stop working, so load those models by name.
+- `falcon migrate` reads caches written by any `huggingface_hub` version.
+- Your Hugging Face login stays personal. Falcon points `HF_TOKEN_PATH` at
+  `~/.cache/huggingface/token`. `huggingface_hub` older than 0.23 ignores that
+  setting: do not log in from such an environment, because the token would be
+  saved in the shared cache. Pass `HF_TOKEN` or upgrade instead.
+
 ## 0.5.9 — 2026-12-21
 
 - Eviction warnings follow the cluster's new policy. H100 and PRO6000 GPUs
