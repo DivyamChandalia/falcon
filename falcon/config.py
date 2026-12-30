@@ -63,6 +63,9 @@ INFRASTRUCTURE_DEFAULTS: Dict[str, Any] = {
             "CONDA_AUTO_ACTIVATE_BASE": "false",
         },
         "python_environment": "auto",
+        # Use the team Hugging Face and uv caches when the container can write
+        # to them. See ``falcon.shared_caches``.
+        "shared_caches": True,
     },
 }
 
@@ -256,7 +259,7 @@ def _user_config(raw: Dict[str, Any]) -> Dict[str, Any]:
             if key in {
                 "image", "image_pull_secrets", "shell", "scheduler",
                 "mount_home", "mount_working_dir", "home", "volumes", "environment",
-                "python_environment", "run_as_user", "run_as_group",
+                "python_environment", "shared_caches", "run_as_user", "run_as_group",
                 "supplemental_groups", "fs_group", "security_context",
                 "container_security_context",
             }
@@ -350,6 +353,8 @@ def validate_config(config: Dict[str, Any]) -> None:
         runtime.get("python_environment"), str
     ):
         raise ValueError("runtime.python_environment must be auto, none, or a path")
+    if not isinstance(runtime.get("shared_caches", True), bool):
+        raise ValueError("runtime.shared_caches must be true or false")
     if runtime.get("home") is not None and not Path(str(runtime["home"])).is_absolute():
         raise ValueError("runtime.home must be an absolute path or null")
     for key in ("run_as_user", "run_as_group", "fs_group"):

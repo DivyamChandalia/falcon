@@ -225,6 +225,9 @@ falcon update --check
 falcon update
 ```
 
+`falcon migrate` copies your Hugging Face models into the shared team cache. It
+shows the full list and asks before copying.
+
 Updates print a short What's New summary and refresh existing managed agent
 skills, preserving MCP or legacy mode. See the [changelog](CHANGELOG.md) for full
 release notes.

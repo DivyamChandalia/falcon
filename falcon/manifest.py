@@ -8,6 +8,7 @@ from typing import Any, Dict, Iterable, List, Mapping, MutableMapping, Optional,
 
 from .models import EnvironmentKind, JobRequest, JobSpecification, ResourcePlan
 from .planning import canonical_gpu
+from .shared_caches import SHARED_CACHE_ROOT, shared_cache_environment
 
 DEFAULT_CONTAINER_PATH = (
     "/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:"
@@ -105,6 +106,8 @@ def build_job_manifest(
         )
     if home_path:
         environment.setdefault("HOME", home_path)
+    if _mount_covers(mounts, SHARED_CACHE_ROOT):
+        environment.update(shared_cache_environment(runtime, environment))
 
     if (
         request.working_dir

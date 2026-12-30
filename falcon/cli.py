@@ -10,6 +10,7 @@ import getpass
 import os
 import re
 import shlex
+import subprocess
 import sys
 import time
 from dataclasses import replace
@@ -493,6 +494,10 @@ def _parser(config: Mapping[str, Any]) -> argparse.ArgumentParser:
         action="store_true",
         help="Check the latest version without installing it",
     )
+    sub.add_parser(
+        "migrate",
+        help="Copy your Hugging Face models into the shared team cache (asks first)",
+    )
     return parser
 
 
@@ -541,7 +546,7 @@ def _rewrite_shorthand(
     public_commands = {
         "jobs", "get", "events", "logs", "attach", "top", "metrics",
         "kill", "clean", "dashboard", "resources", "coder", "setup",
-        "completion", "config", "update", "shell-init", "mcp",
+        "completion", "config", "update", "migrate", "shell-init", "mcp",
     }
     # Falcon 0.1 installed this command in shell startup files. Keep a hidden,
     # output-compatible migration alias so upgrading the executable cannot
@@ -2265,13 +2270,34 @@ def _update_command(args: argparse.Namespace) -> int:
             if len(entry) > _UPDATE_NOTE_MAX_CHARS:
                 entry = entry[: _UPDATE_NOTE_MAX_CHARS - 1].rsplit(" ", 1)[0] + "…"
             print(f"  • {entry}")
+    _offer_cache_migration(args)
     return 0
+
+
+def _offer_cache_migration(args: argparse.Namespace) -> None:
+    """Let the newly installed Falcon offer to fill the team model cache.
+
+    This process still runs the previous version, so start a fresh one. It runs
+    from ``/`` so a ``falcon`` directory in the user's project is not imported.
+    A failure here must not fail an update that already succeeded.
+    """
+
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return
+    command = [sys.executable, "-m", "falcon.cache_migration"]
+    if getattr(args, "config", None):
+        command += ["--config", str(Path(args.config).expanduser().absolute())]
+    sys.stdout.flush()
+    try:
+        subprocess.run(command, cwd="/", check=False)
+    except (OSError, KeyboardInterrupt):
+        pass
 
 
 def _maybe_auto_update(command_name: str, args: argparse.Namespace) -> None:
     """Offer a daily update only for interactive, human-facing commands."""
 
-    if command_name in {"completion", "config", "setup", "update", "mcp"}:
+    if command_name in {"completion", "config", "setup", "update", "migrate", "mcp"}:
         return
     if getattr(args, "output", None) == "json":
         return
@@ -2408,6 +2434,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 0
         if args.command_name == "update":
             return _update_command(args)
+        if args.command_name == "migrate":
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise CliError("'falcon migrate' asks before copying; run it in a terminal")
+            from .cache_migration import migrate
+
+            return migrate(config_arg, requested=True)
         return 0
     except KeyboardInterrupt:
         return 130

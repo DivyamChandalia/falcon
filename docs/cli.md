@@ -189,6 +189,7 @@ by the configured namespace.
 ```text
 falcon update
 falcon update --check
+falcon migrate
 ```
 
 `falcon update` upgrades the current interpreter's Falcon installation from
@@ -201,6 +202,39 @@ up to three short entries from the latest `CHANGELOG.md` section. If
 the changelog cannot be fetched, the update still succeeds. `--check` only
 compares the installed semantic version with the version declared on the
 repository's `main` branch.
+
+`falcon migrate` looks for Hugging Face models that are only in your personal
+cache and offers to copy them into the team cache. It lists
+each model, its size, and the source and destination, and copies nothing until
+you approve. Gated models need a second yes. Models that are private, missing
+from Hugging Face, or could not be checked are listed but never copied, and
+neither are datasets or your login token. Every file is verified against its
+hash. An interrupted copy continues on the
+next `falcon migrate`. It needs a terminal. `falcon update` makes the same offer
+after installing, and says nothing if there is nothing to copy.
+
+If `~/.falconrc` points jobs at a personal cache, `falcon migrate` shows the
+lines it would remove and asks before changing them. It saves the old file as
+`~/.falconrc.before-migrate`.
+
+As another optional step, it offers to point new zsh and bash terminals at the
+team caches. It prints the block it would add to `.zshrc` and `.bashrc`, lists
+older lines the block overrides, and saves each file as `.before-migrate`. Where
+the team caches are not mounted, the block does nothing. Afterwards open a new
+terminal, or run `source ~/.zshrc` or `source ~/.bashrc` in the ones already open. Delete the block to undo
+it.
+
+`falcon migrate` then offers to delete your own copies of models that the team
+cache fully contains. This is a separate question and defaults to no. Falcon
+first rereads each team copy and checks it against its hashes. Loading a model by
+name then uses the team copy; scripts with an old cache path written in them stop
+working and should load the model by name. Run it when no job is using your cache.
+Active jobs or programs reading those paths may be affected: Falcon checks only
+your own Falcon jobs, and cannot see Coder workspaces, notebooks, other pods, or
+teammates.
+It deletes nothing while you have unfinished Falcon jobs or if it cannot check, and keeps a copy whose branch
+points to a different version in the team cache. `falcon update` never offers
+deletion.
 
 Interactive commands perform the same remote check at most once every 24
 hours and ask before installing. Set `FALCON_NO_UPDATE_CHECK=1` to suppress

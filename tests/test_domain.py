@@ -364,6 +364,72 @@ class ManifestTests(unittest.TestCase):
             validate_config(value)
 
 
+class SharedCacheTests(unittest.TestCase):
+    def _environment(self, env=None, **runtime):
+        config = copy.deepcopy(DEFAULT_CONFIG)
+        config["runtime"].update(
+            {
+                "home": "/homes/alice",
+                "volumes": ["/media/beegfs-new"],
+                "run_as_group": 10001,
+                "supplemental_groups": [10001, 20100],
+                **runtime,
+            }
+        )
+        validate_config(config)
+        request = JobRequest(
+            name="cached", namespace="research", command=("true",), env=env or {}
+        )
+        manifest = build_job_manifest(request, plan_cpu_resources("1", "1Gi"), config)
+        container = manifest["spec"]["template"]["spec"]["containers"][0]
+        return {
+            item["name"]: item["value"]
+            for item in container["env"]
+            if item["name"].startswith(("HF_", "HUGGINGFACE_", "UV_"))
+        }
+
+    def test_team_member_gets_shared_caches_and_a_personal_token(self) -> None:
+        self.assertEqual(
+            self._environment(),
+            {
+                "HF_HOME": "/media/beegfs-new/shared/hf/hf-cache",
+                "HF_XET_CACHE": "/media/beegfs-new/shared/hf/xet",
+                "HF_TOKEN_PATH": "/homes/alice/.cache/huggingface/token",
+                "UV_CACHE_DIR": "/media/beegfs-new/shared/uv/uv-cache",
+                "UV_LINK_MODE": "copy",
+            },
+        )
+
+    def test_not_applied_without_access_or_when_disabled(self) -> None:
+        for runtime in (
+            {"supplemental_groups": [10001]},
+            {"volumes": ["/data"]},
+            {"shared_caches": False},
+        ):
+            with self.subTest(runtime=runtime):
+                self.assertEqual(self._environment(**runtime), {})
+
+    def test_personal_cache_settings_win(self) -> None:
+        uv = {"UV_CACHE_DIR", "UV_LINK_MODE"}
+        hf = {"HF_HOME", "HF_XET_CACHE", "HF_TOKEN_PATH"}
+        for key in ("HF_HOME", "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"):
+            with self.subTest(key=key):
+                # Moving only part of the user's setup would lose their token.
+                result = self._environment(environment={key: "/mine"})
+                self.assertEqual(result[key], "/mine")
+                self.assertEqual(set(result), {key} | uv)
+        result = self._environment(env={"UV_CACHE_DIR": "/mine"})
+        self.assertEqual(result["UV_CACHE_DIR"], "/mine")
+        self.assertEqual(set(result), {"UV_CACHE_DIR"} | hf)
+        result = self._environment(env={"HF_TOKEN_PATH": "/mine/token"})
+        self.assertEqual(result["HF_TOKEN_PATH"], "/mine/token")
+        self.assertEqual(set(result), hf | uv)
+
+    def test_setting_must_be_boolean(self) -> None:
+        with self.assertRaisesRegex(ValueError, "shared_caches"):
+            self._environment(shared_caches="no")
+
+
 class EvictionPolicyTests(unittest.TestCase):
     def test_default_floors_match_the_cluster_policy(self) -> None:
         from falcon.eviction import eviction_thresholds

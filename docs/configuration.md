@@ -33,6 +33,7 @@ runtime:
     - /shared:/shared
   environment: {}
   python_environment: auto
+  shared_caches: true
 resources:
   shared_memory_percent: 15
   consumer_sort: namespace # namespace, cpu, memory, or gpu
@@ -92,6 +93,19 @@ entries can also specify `name`, `host_path`, `mount_path`, `type`, and
 Fresh configurations include `/media/beegfs-new` at the same container path.
 An explicit `runtime.volumes` list replaces this default; add the path to that
 list to enable it in an existing configuration, or remove it for other clusters.
+
+With `runtime.shared_caches: true` (the default), containers use the team caches
+under `/media/beegfs-new/shared`: Falcon sets `HF_HOME`, `HF_XET_CACHE`,
+`UV_CACHE_DIR`, and `UV_LINK_MODE=copy`. This applies only when the container
+mounts that path and runs with the `ai-team` group. Your own values in
+`runtime.environment` or `--env` win: setting `HF_HOME`, `HF_HUB_CACHE`, or
+`HUGGINGFACE_HUB_CACHE` keeps Hugging Face on your cache, and setting
+`UV_CACHE_DIR` does the same for uv. Falcon also sets `HF_TOKEN_PATH` to your
+personal `~/.cache/huggingface/token`, because the login token would otherwise
+be saved inside the shared `HF_HOME`. `huggingface_hub` older than 0.23 ignores
+`HF_TOKEN_PATH`, so do not log in from such an environment; pass `HF_TOKEN` or
+upgrade. Set `shared_caches: false` to turn all of
+this off.
 
 Normal execution never depends on shell initialization. Completion adds a
 small managed block to bash or zsh startup files, but the executable remains

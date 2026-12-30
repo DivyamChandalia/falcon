@@ -26,6 +26,7 @@ BASE_COMMANDS = [
     "config",
     "completion",
     "update",
+    "migrate",
     "mcp",
 ]
 PRIORITY_COMMANDS = ["logs", "top"]
